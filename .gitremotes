@@ -1,0 +1,9 @@
+[remote "origin"]
+  url = git@vapor.systems:nixos-kintree.git
+  fetch = +refs/heads/*:refs/remotes/origin/*
+[remote "github"]
+  url = git@github.com:maxaudron/nixos-kintree.git
+  fetch = +refs/heads/*:refs/remotes/origin/*
+[remote "gitlab"]
+  url = git@gitlab.com:cocainefarm/nixos-kintree.git
+  fetch = +refs/heads/*:refs/remotes/origin/*
