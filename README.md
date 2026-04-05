@@ -10,7 +10,7 @@ Nix flake for [Ki-nTree](https://github.com/sparkmicro/Ki-nTree) - automated par
 
 Run directly:
 ```bash
-nix run gitlab:cocainefarm/nixos-kintree
+nix run github:maxaudron/nixos-kintree
 ```
 
 As overlay:

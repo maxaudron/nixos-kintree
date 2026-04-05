@@ -1,0 +1,407 @@
+From 7238117a36e04187efc99400cce9fad8824f5fc4 Mon Sep 17 00:00:00 2001
+From: Max Audron <audron@cocaine.farm>
+Date: Mon, 6 Apr 2026 00:02:33 +0200
+Subject: [PATCH 2/2] add support for serial barcode input
+
+---
+ kintree/common/barcode.py                |   7 +
+ kintree/common/barcode_input.py          | 185 +++++++++++++++++++++++
+ kintree/config/settings.py               |  18 +++
+ kintree/config/user/barcode_scanner.yaml |  16 ++
+ kintree/gui/gui.py                       |  24 +++
+ kintree/gui/views/main.py                |  37 +++++
+ pyproject.toml                           |   4 +
+ 7 files changed, 291 insertions(+)
+ create mode 100644 kintree/common/barcode_input.py
+ create mode 100644 kintree/config/user/barcode_scanner.yaml
+
+diff --git a/kintree/common/barcode.py b/kintree/common/barcode.py
+index 043e4b1..2675f5f 100644
+--- a/kintree/common/barcode.py
++++ b/kintree/common/barcode.py
+@@ -190,6 +190,13 @@ def parse_barcode(barcode_data: str) -> BarcodeData:
+     """
+     result = BarcodeData(raw_data=barcode_data)
+     
++    # Debug output: show raw barcode data
++    cprint(f'[BARCODE] Raw data length: {len(barcode_data)}')
++    cprint(f'[BARCODE] Raw data (repr): {repr(barcode_data[:100])}{"..." if len(barcode_data) > 100 else ""}')
++    # Show hex dump of first 50 chars to see control characters
++    hex_dump = ' '.join(f'{ord(c):02x}' for c in barcode_data[:50])
++    cprint(f'[BARCODE] Hex dump (first 50 chars): {hex_dump}')
++    
+     # Try ECIA format first (most common for electronics suppliers)
+     fields = parse_ecia_barcode(barcode_data)
+     
+diff --git a/kintree/common/barcode_input.py b/kintree/common/barcode_input.py
+new file mode 100644
+index 0000000..0979571
+--- /dev/null
++++ b/kintree/common/barcode_input.py
+@@ -0,0 +1,185 @@
++"""Barcode input handling for both keyboard wedge and serial scanners.
++
++Supports two input modes:
++1. Keyboard wedge mode (USB HID) - control characters may be missing
++2. Serial mode - preserves all control characters
++"""
++
++import threading
++import queue
++import time
++from typing import Optional, Callable
++from ..common.tools import cprint
++
++
++class BarcodeInputHandler:
++    """Handle barcode input from serial device in background thread."""
++    
++    def __init__(self, serial_device: Optional[str] = None, baud_rate: int = 9600):
++        """Initialize barcode input handler.
++        
++        Args:
++            serial_device: Path to serial device (e.g., '/dev/ttyACM0'). None to disable.
++            baud_rate: Baud rate for serial communication
++        """
++        self.serial_device = serial_device
++        self.baud_rate = baud_rate
++        self.serial_port = None
++        self.running = False
++        self.thread = None
++        self.barcode_queue = queue.Queue()
++        self.callback = None
++        
++        if serial_device:
++            self.start()
++    
++    def set_callback(self, callback: Callable[[str], None]):
++        """Set callback function to be called when barcode is scanned.
++        
++        Args:
++            callback: Function that takes barcode string as argument
++        """
++        self.callback = callback
++    
++    def start(self):
++        """Start background thread for reading serial input."""
++        if not self.serial_device:
++            cprint('[BARCODE] No serial device configured, using keyboard input only')
++            return
++        
++        if self.running:
++            return
++        
++        try:
++            import serial
++        except ImportError:
++            cprint('[BARCODE] Warning: pyserial not installed, serial barcode scanning disabled')
++            cprint('[BARCODE] Install with: pip install pyserial')
++            return
++        
++        try:
++            self.serial_port = serial.Serial(
++                self.serial_device,
++                self.baud_rate,
++                timeout=1.0
++            )
++            self.running = True
++            self.thread = threading.Thread(target=self._read_serial, daemon=True)
++            self.thread.start()
++            cprint(f'[BARCODE] Serial scanner enabled on {self.serial_device} at {self.baud_rate} baud')
++        except serial.SerialException as e:
++            cprint(f'[BARCODE] Warning: Could not open {self.serial_device}: {e}')
++            cprint(f'[BARCODE] Make sure you have permission: sudo usermod -a -G dialout $USER')
++            cprint(f'[BARCODE] Falling back to keyboard input only')
++    
++    def stop(self):
++        """Stop background thread and close serial port."""
++        if self.running:
++            self.running = False
++            if self.thread:
++                self.thread.join(timeout=2.0)
++            if self.serial_port:
++                self.serial_port.close()
++                self.serial_port = None
++            cprint('[BARCODE] Serial scanner stopped')
++    
++    def _read_serial(self):
++        """Background thread function to read from serial port."""
++        buffer = b''
++        
++        while self.running:
++            try:
++                if self.serial_port.in_waiting:
++                    data = self.serial_port.read(self.serial_port.in_waiting)
++                    buffer += data
++                    
++                    # Check for complete barcode (ends with newline or CR)
++                    if b'\n' in buffer or b'\r' in buffer:
++                        # Split on newline/CR
++                        lines = buffer.replace(b'\r\n', b'\n').replace(b'\r', b'\n').split(b'\n')
++                        
++                        # Process complete lines
++                        for line in lines[:-1]:
++                            if not line:
++                                continue
++                            
++                            # Decode barcode (use latin-1 to preserve control chars)
++                            try:
++                                barcode = line.decode('latin-1', errors='ignore').strip()
++                            except:
++                                barcode = line.decode('utf-8', errors='replace').strip()
++                            
++                            if barcode:
++                                cprint(f'[BARCODE] Serial scan: {len(barcode)} chars')
++                                cprint(f'[BARCODE] Repr: {repr(barcode[:60])}...')
++                                
++                                # Add to queue
++                                self.barcode_queue.put(barcode)
++                                
++                                # Call callback if set
++                                if self.callback:
++                                    try:
++                                        self.callback(barcode)
++                                    except Exception as e:
++                                        cprint(f'[BARCODE] Error in callback: {e}')
++                        
++                        # Keep incomplete data
++                        buffer = lines[-1]
++                
++                time.sleep(0.01)
++            except Exception as e:
++                if self.running:
++                    cprint(f'[BARCODE] Error reading serial: {e}')
++                    time.sleep(1.0)
++    
++    def get_barcode(self, timeout: float = 0.1) -> Optional[str]:
++        """Get next barcode from queue (non-blocking).
++        
++        Args:
++            timeout: Maximum time to wait for barcode in seconds
++            
++        Returns:
++            Barcode string or None if no barcode available
++        """
++        try:
++            return self.barcode_queue.get(timeout=timeout)
++        except queue.Empty:
++            return None
++    
++    def has_barcode(self) -> bool:
++        """Check if barcode is available in queue."""
++        return not self.barcode_queue.empty()
++
++
++# Global barcode handler instance
++_barcode_handler: Optional[BarcodeInputHandler] = None
++
++
++def get_barcode_handler() -> Optional[BarcodeInputHandler]:
++    """Get global barcode handler instance."""
++    return _barcode_handler
++
++
++def init_barcode_handler(serial_device: Optional[str] = None, baud_rate: int = 9600):
++    """Initialize global barcode handler.
++    
++    Args:
++        serial_device: Path to serial device (e.g., '/dev/ttyACM0'). None to disable.
++        baud_rate: Baud rate for serial communication
++    """
++    global _barcode_handler
++    
++    if _barcode_handler:
++        _barcode_handler.stop()
++    
++    _barcode_handler = BarcodeInputHandler(serial_device, baud_rate)
++    return _barcode_handler
++
++
++def cleanup_barcode_handler():
++    """Stop and cleanup global barcode handler."""
++    global _barcode_handler
++    
++    if _barcode_handler:
++        _barcode_handler.stop()
++        _barcode_handler = None
+diff --git a/kintree/config/settings.py b/kintree/config/settings.py
+index 9b11043..2da057d 100644
+--- a/kintree/config/settings.py
++++ b/kintree/config/settings.py
+@@ -99,6 +99,24 @@ def load_ipn_settings():
+ 
+ load_ipn_settings()
+ 
++# BARCODE SCANNER
++CONFIG_BARCODE_SCANNER_PATH = os.path.join(CONFIG_USER_FILES, 'barcode_scanner.yaml')
++
++
++def load_barcode_scanner_settings():
++    global CONFIG_BARCODE_SCANNER
++    CONFIG_BARCODE_SCANNER = config_interface.load_file(CONFIG_BARCODE_SCANNER_PATH)
++    if not CONFIG_BARCODE_SCANNER:
++        CONFIG_BARCODE_SCANNER = {
++            'SERIAL_DEVICE': None,
++            'BAUD_RATE': 9600,
++            'DEBUG': False,
++        }
++    return CONFIG_BARCODE_SCANNER
++
++
++load_barcode_scanner_settings()
++
+ # GENERAL SETTINGS
+ CONFIG_GENERAL_PATH = os.path.join(CONFIG_USER_FILES, 'general.yaml')
+ CONFIG_GENERAL = config_interface.load_file(CONFIG_GENERAL_PATH)
+diff --git a/kintree/config/user/barcode_scanner.yaml b/kintree/config/user/barcode_scanner.yaml
+new file mode 100644
+index 0000000..bf30c6a
+--- /dev/null
++++ b/kintree/config/user/barcode_scanner.yaml
+@@ -0,0 +1,16 @@
++# Barcode Scanner Configuration
++# Configure how Ki-nTree receives barcode input
++
++# Serial device path (set to null to disable serial scanning)
++# Common values:
++#   Linux: /dev/ttyACM0, /dev/ttyUSB0
++#   macOS: /dev/tty.usbmodem*, /dev/cu.usbserial*
++#   Windows: COM3, COM4, etc.
++SERIAL_DEVICE: null
++
++# Baud rate for serial communication
++# Common values: 9600, 19200, 38400, 115200
++BAUD_RATE: 9600
++
++# Enable debug logging for barcode input
++DEBUG: false
+diff --git a/kintree/gui/gui.py b/kintree/gui/gui.py
+index 73ebef6..2302cd6 100644
+--- a/kintree/gui/gui.py
++++ b/kintree/gui/gui.py
+@@ -2,6 +2,7 @@ import os
+ import flet as ft
+ 
+ from ..config import settings
++from ..common.barcode_input import init_barcode_handler, cleanup_barcode_handler
+ 
+ from .views.common import update_theme, handle_transition
+ from .views.main import (
+@@ -44,6 +45,29 @@ def kintree_gui(page: ft.Page):
+     '''Ki-nTree GUI'''
+     # Init
+     init_gui(page)
++    
++    # Initialize barcode scanner if configured
++    barcode_config = settings.CONFIG_BARCODE_SCANNER
++    if barcode_config.get('SERIAL_DEVICE'):
++        init_barcode_handler(
++            serial_device=barcode_config.get('SERIAL_DEVICE'),
++            baud_rate=barcode_config.get('BAUD_RATE', 9600)
++        )
++    
++    # Setup cleanup on window close
++    def on_window_event(e):
++        # Only cleanup when window is actually closing, not on focus loss
++        if e.data == "close":
++            # Stop any active barcode polling in views
++            try:
++                part_view._barcode_poll_running = False
++            except:
++                pass
++            # Cleanup the barcode handler
++            cleanup_barcode_handler()
++    
++    page.window.on_event = on_window_event
++    
+     # Create main views
+     part_view = PartSearchView(page)
+     inventree_view = InventreeView(page)
+diff --git a/kintree/gui/views/main.py b/kintree/gui/views/main.py
+index ce027b8..a929a06 100644
+--- a/kintree/gui/views/main.py
++++ b/kintree/gui/views/main.py
+@@ -23,6 +23,7 @@ from ...kicad import kicad_interface
+ from ...search import snapeda_api
+ # Barcode parsing
+ from ...common.barcode import parse_barcode
++from ...common.barcode_input import get_barcode_handler
+ 
+ # Main AppBar
+ main_appbar = ft.AppBar(
+@@ -301,6 +302,8 @@ class PartSearchView(MainView):
+     
+     # Store barcode quantity to pass to InvenTree view
+     barcode_quantity = None
++    # Serial barcode polling
++    _barcode_poll_running = False
+ 
+     def reset_view(self, e, ignore=['enable']):
+         hidden_fields = {
+@@ -315,6 +318,28 @@ class PartSearchView(MainView):
+             pass
+         return super().reset_view(e, ignore=ignore, hidden=hidden_fields)
+     
++    async def check_serial_barcode_loop(self):
++        """Poll for barcode from serial scanner and process it."""
++        import asyncio
++        try:
++            while self._barcode_poll_running:
++                handler = get_barcode_handler()
++                if handler and handler.has_barcode():
++                    barcode_data = handler.get_barcode()
++                    if barcode_data:
++                        # Set the barcode field value and process it
++                        self.fields['barcode'].value = barcode_data
++                        self._page.update()
++                        # Process the barcode
++                        self.process_barcode(None)
++                await asyncio.sleep(0.1)  # Poll every 100ms
++        except asyncio.CancelledError:
++            # Task was cancelled during shutdown, this is expected
++            pass
++        except Exception as e:
++            # Log any other unexpected errors
++            cprint(f'[BARCODE] Error in polling loop: {e}')
++    
+     def process_barcode(self, e):
+         """Process scanned barcode and populate fields."""
+         barcode_data = self.fields['barcode'].value
+@@ -601,7 +626,19 @@ class PartSearchView(MainView):
+                 d_type=DialogType.WARNING,
+                 message='To create a Custom Part click on the Submit button',
+             )
++        
++        # Start polling for serial barcodes if handler is available
++        handler = get_barcode_handler()
++        if handler and not self._barcode_poll_running:
++            self._barcode_poll_running = True
++            self._page.run_task(self.check_serial_barcode_loop)
++        
+         return super().did_mount(enable)
++    
++    def will_unmount(self):
++        """Stop polling when view is unmounted."""
++        self._barcode_poll_running = False
++        return super().will_unmount()
+ 
+ 
+ class InventreeView(MainView):
+diff --git a/pyproject.toml b/pyproject.toml
+index bd68a56..fd6fb3c 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -25,6 +25,10 @@ pyyaml = "^6.0.2"
+ validators = "^0.34.0"
+ wrapt_timeout_decorator = "^1.5.1"
+ cloudscraper = "^1.2.71"
++pyserial = {version = "^3.5", optional = true}
++
++[tool.poetry.extras]
++barcode-serial = ["pyserial"]
+ 
+ [tool.poetry.dev-dependencies]
+ invoke = "^2.0.0"
+-- 
+2.51.2
+

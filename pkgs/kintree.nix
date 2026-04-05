@@ -19,6 +19,7 @@
 , makeDesktopItem
 , mpv
 , flet-client
+, pyserial
 }:
 
 buildPythonApplication rec {
@@ -32,6 +33,11 @@ buildPythonApplication rec {
     rev = "main";
     hash = "sha256-h6Xet+tzrEeIm3+rY0/hvRYQ+ZpxM1WIRSmbGD22/9s=";
   };
+
+  patches = [
+    ./0001-add-barcode-support.patch
+    ./0002-add-support-for-serial-barcode-input.patch
+  ];
 
   postPatch = ''
     substituteInPlace pyproject.toml \
@@ -72,6 +78,7 @@ buildPythonApplication rec {
     validators
     wrapt-timeout-decorator
     cloudscraper
+    pyserial
   ];
 
   # Flet needs the flutter client and mpv for media
