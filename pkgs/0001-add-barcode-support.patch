@@ -1,7 +1,7 @@
 From b20a127b2c93d62b631ffd7fd2154c3c28f922ce Mon Sep 17 00:00:00 2001
 From: Max Audron <audron@cocaine.farm>
 Date: Sun, 5 Apr 2026 17:21:34 +0200
-Subject: [PATCH 1/2] add barcode support
+Subject: [PATCH 1/6] add barcode support
 
 ---
  kintree/common/barcode.py | 227 +++++++++++++++++++

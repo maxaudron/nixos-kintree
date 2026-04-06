@@ -1,0 +1,332 @@
+From 538628f32a9b28a7749d2f6b0cdd21dc7d609d13 Mon Sep 17 00:00:00 2001
+From: Max Audron <audron@cocaine.farm>
+Date: Mon, 6 Apr 2026 22:52:04 +0200
+Subject: [PATCH 6/6] one page layout for gui
+
+---
+ kintree/gui/gui.py          |  27 +++---
+ kintree/gui/views/common.py |  30 ++++--
+ kintree/gui/views/main.py   | 182 +++++++++++++++++++++++++++++-------
+ 3 files changed, 177 insertions(+), 62 deletions(-)
+
+diff --git a/kintree/gui/gui.py b/kintree/gui/gui.py
+index 2302cd6..7a7f96f 100644
+--- a/kintree/gui/gui.py
++++ b/kintree/gui/gui.py
+@@ -10,6 +10,7 @@ from .views.main import (
+     InventreeView,
+     KicadView,
+     CreateView,
++    UnifiedView,
+ )
+ from .views.settings import (
+     UserSettingsView,
+@@ -60,7 +61,7 @@ def kintree_gui(page: ft.Page):
+         if e.data == "close":
+             # Stop any active barcode polling in views
+             try:
+-                part_view._barcode_poll_running = False
++                unified_view.part_search._barcode_poll_running = False
+             except:
+                 pass
+             # Cleanup the barcode handler
+@@ -68,11 +69,9 @@ def kintree_gui(page: ft.Page):
+     
+     page.window.on_event = on_window_event
+     
+-    # Create main views
+-    part_view = PartSearchView(page)
+-    inventree_view = InventreeView(page)
+-    kicad_view = KicadView(page)
+-    create_view = CreateView(page)
++    # Create unified single-page view
++    unified_view = UnifiedView(page)
++    
+     # Create settings views
+     user_settings_view = UserSettingsView(page)
+     supplier_settings_view = SupplierSettingsView(page)
+@@ -84,14 +83,7 @@ def kintree_gui(page: ft.Page):
+         # print(f'\n--> Routing to {route.route}')
+         if '/main' in page.route or page.route == '/':
+             page.views.clear()
+-            if 'part' in page.route or page.route == '/':
+-                page.views.append(part_view)
+-            if 'inventree' in page.route:
+-                page.views.append(inventree_view)
+-            elif 'kicad' in page.route:
+-                page.views.append(kicad_view)
+-            elif 'create' in page.route:
+-                page.views.append(create_view)
++            page.views.append(unified_view)
+         elif '/settings' in page.route:
+             if '/settings' in page.views[-1].route:
+                 page.views.pop()
+@@ -122,8 +114,11 @@ def kintree_gui(page: ft.Page):
+                 update_page=True,
+                 timeout=0.3,
+             )
+-        if '/main/part' in top_view.route or '/main/inventree' in top_view.route:
+-            top_view.partial_update()
++        # Update sub-views if they have partial_update
++        if hasattr(top_view, 'part_search'):
++            top_view.part_search.partial_update()
++        if hasattr(top_view, 'inventree'):
++            top_view.inventree.partial_update()
+ 
+     page.on_route_change = route_change
+     page.on_view_pop = view_pop
+diff --git a/kintree/gui/views/common.py b/kintree/gui/views/common.py
+index 2e1a71c..c3ff46a 100644
+--- a/kintree/gui/views/common.py
++++ b/kintree/gui/views/common.py
+@@ -106,16 +106,26 @@ class CommonView(ft.View):
+         if not self.column:
+             self.build_column()
+         # Set view controls
+-        self.controls = [
+-            ft.Row(
+-                controls=[
+-                    self.navigation_rail,
+-                    ft.VerticalDivider(width=1),
+-                    self.column,
+-                ],
+-                expand=True,
+-            ),
+-        ]
++        if self.navigation_rail:
++            # With navigation rail
++            self.controls = [
++                ft.Row(
++                    controls=[
++                        self.navigation_rail,
++                        ft.VerticalDivider(width=1),
++                        self.column,
++                    ],
++                    expand=True,
++                ),
++            ]
++        else:
++            # Without navigation rail (single view mode)
++            self.controls = [
++                ft.Container(
++                    content=self.column,
++                    expand=True,
++                ),
++            ]
+ 
+     def build_dialog(self):
+         return None
+diff --git a/kintree/gui/views/main.py b/kintree/gui/views/main.py
+index 8b60ebd..15f0cbc 100644
+--- a/kintree/gui/views/main.py
++++ b/kintree/gui/views/main.py
+@@ -71,41 +71,8 @@ NAV_BAR_INDEX = {}
+ for view in MAIN_NAVIGATION.values():
+     NAV_BAR_INDEX[view['nav_index']] = view['route']
+ 
+-# Main NavRail
+-main_navrail = ft.NavigationRail(
+-    selected_index=0,
+-    label_type=ft.NavigationRailLabelType.ALL,
+-    min_width=100,
+-    min_extended_width=400,
+-    group_alignment=-0.9,
+-    destinations=[
+-        ft.NavigationRailDestination(
+-            icon_content=ft.Icon(name=ft.icons.SCREEN_SEARCH_DESKTOP_OUTLINED, size=40),
+-            selected_icon_content=ft.Icon(name=ft.icons.SCREEN_SEARCH_DESKTOP_SHARP, size=40),
+-            label_content=ft.Text("Part Search", size=16),
+-            padding=10,
+-        ),
+-        ft.NavigationRailDestination(
+-            icon_content=ft.Icon(name=ft.icons.INVENTORY_2_OUTLINED, size=40),
+-            selected_icon_content=ft.Icon(name=ft.icons.INVENTORY_2, size=40),
+-            label_content=ft.Text("InvenTree", size=16),
+-            padding=10,
+-        ),
+-        ft.NavigationRailDestination(
+-            icon_content=ft.Icon(name=ft.icons.SETTINGS_INPUT_COMPONENT_OUTLINED, size=40),
+-            selected_icon_content=ft.Icon(name=ft.icons.SETTINGS_INPUT_COMPONENT, size=40),
+-            label_content=ft.Text("KiCad", size=16),
+-            padding=10,
+-        ),
+-        ft.NavigationRailDestination(
+-            icon_content=ft.Icon(name=ft.icons.BUILD_OUTLINED, size=40),
+-            selected_icon_content=ft.Icon(name=ft.icons.BUILD, size=40),
+-            label_content=ft.Text("Create", size=16),
+-            padding=10,
+-        ),
+-    ],
+-    on_change=None,
+-)
++# Main NavRail - Disabled for single view layout
++main_navrail = None
+ 
+ 
+ class MainView(CommonView):
+@@ -139,7 +106,8 @@ class MainView(CommonView):
+             self.appbar.actions[0].on_click = self.call_settings
+ 
+         # Update navigation rail
+-        self.navigation_rail.on_change = self.nav_rail_redirect
++        if self.navigation_rail:
++            self.navigation_rail.on_change = self.nav_rail_redirect
+ 
+         # Init data
+         self.data = {}
+@@ -397,6 +365,21 @@ class PartSearchView(MainView):
+             self.barcode_quantity = parsed.quantity
+             # Store in shared data for InvenTree view to pick up
+             data_from_views['_barcode_quantity'] = parsed.quantity
++            
++            # If we're in unified view, update the inventree stock quantity field directly
++            if hasattr(self._page, 'views') and len(self._page.views) > 0:
++                current_view = self._page.views[-1]
++                if hasattr(current_view, 'inventree'):
++                    # Update stock quantity in the inventree section
++                    current_view.inventree.fields['Stock quantity'].value = str(parsed.quantity)
++                    # Enable create stock if not already enabled
++                    if not current_view.inventree.fields['Create stock'].value:
++                        current_view.inventree.fields['Create stock'].value = True
++                        # Manually trigger the stock creation widgets to show
++                        if hasattr(current_view.inventree, 'create_stock_widgets_ref'):
++                            current_view.inventree.create_stock_widgets_ref.current.visible = True
++                            current_view.inventree.create_stock_widgets_ref.current.update()
++                    current_view.inventree.fields['Stock quantity'].update()
+         
+         # Clear barcode field for next scan
+         self.fields['barcode'].value = ''
+@@ -1784,3 +1767,130 @@ class CreateView(MainView):
+     def did_mount(self):
+         self.reset_progress_bars()
+         return super().did_mount()
++
++
++class UnifiedView(CommonView):
++    '''Unified single-page view combining all sections'''
++    
++    title = 'Ki-nTree'
++    route = '/main'
++    
++    def __init__(self, page: ft.Page):
++        self._page = page
++        
++        # Initialize all sub-views without navigation
++        self.part_search = PartSearchView(page)
++        self.inventree = InventreeView(page)
++        self.kicad = KicadView(page)
++        self.create = CreateView(page)
++        
++        # Init view
++        super().__init__(page=page, appbar=main_appbar, navigation_rail=None)
++        
++        # Update application bar
++        if not self.appbar.actions:
++            self.appbar.actions.extend(
++                [
++                    ft.IconButton(
++                        ft.icons.SETTINGS,
++                        on_click=self.call_settings,
++                    ),
++                    ft.IconButton(
++                        ft.icons.CLOSE,
++                        on_click=lambda _: page.window.close(),
++                    ),
++                ]
++            )
++        else:
++            self.appbar.actions[0].on_click = self.call_settings
++    
++    def call_settings(self, e):
++        handle_transition(self._page, transition=True)
++        self._page.go('/settings/user')
++    
++    def build_column(self):
++        # Create section headers
++        def section_header(title, icon):
++            return ft.Container(
++                content=ft.Row(
++                    [
++                        ft.Icon(icon, size=30),
++                        ft.Text(title, size=24, weight=ft.FontWeight.BOLD),
++                    ],
++                    spacing=10,
++                ),
++                padding=ft.padding.only(top=20, bottom=10, left=10),
++            )
++        
++        # Build all sub-view columns
++        self.part_search.build_column()
++        self.inventree.build_column()
++        self.kicad.build_column()
++        self.create.build_column()
++        
++        # Create unified column with all sections
++        self.column = ft.Column(
++            controls=[
++                # Part Search Section
++                section_header("Part Search", ft.icons.SCREEN_SEARCH_DESKTOP),
++                ft.Container(
++                    content=self.part_search.column,
++                    padding=10,
++                ),
++                ft.Divider(height=2, thickness=2),
++                
++                # InvenTree Section
++                section_header("InvenTree", ft.icons.INVENTORY_2),
++                ft.Container(
++                    content=self.inventree.column,
++                    padding=10,
++                ),
++                ft.Divider(height=2, thickness=2),
++                
++                # KiCad Section
++                section_header("KiCad", ft.icons.SETTINGS_INPUT_COMPONENT),
++                ft.Container(
++                    content=self.kicad.column,
++                    padding=10,
++                ),
++                ft.Divider(height=2, thickness=2),
++                
++                # Create Section
++                section_header("Create Part", ft.icons.BUILD),
++                ft.Container(
++                    content=self.create.column,
++                    padding=10,
++                ),
++            ],
++            scroll=ft.ScrollMode.AUTO,
++            expand=True,
++        )
++    
++    def build(self):
++        # Build column
++        if not self.column:
++            self.build_column()
++        
++        # Set view controls without navigation rail
++        self.controls = [
++            ft.Container(
++                content=self.column,
++                expand=True,
++                padding=10,
++            )
++        ]
++    
++    def did_mount(self):
++        # Mount all sub-views
++        self.part_search.did_mount()
++        self.inventree.did_mount()
++        self.kicad.did_mount()
++        self.create.did_mount()
++        
++        handle_transition(self._page, transition=False, update_page=True)
++        return super().did_mount()
++    
++    def will_unmount(self):
++        # Unmount all sub-views
++        self.part_search.will_unmount()
++        return super().will_unmount()
+-- 
+2.51.2
+

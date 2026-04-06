@@ -1,0 +1,29 @@
+From 52726ba54eb68c0d365d8f77af95dc8c80dcba31 Mon Sep 17 00:00:00 2001
+From: Max Audron <audron@cocaine.farm>
+Date: Mon, 6 Apr 2026 19:06:15 +0200
+Subject: [PATCH 4/6] workaround for broken digikey datasheet links
+
+---
+ kintree/search/digikey_api.py | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/kintree/search/digikey_api.py b/kintree/search/digikey_api.py
+index 3ca485d..7b3e999 100644
+--- a/kintree/search/digikey_api.py
++++ b/kintree/search/digikey_api.py
+@@ -151,7 +151,11 @@ def fetch_part_info(part_number: str) -> dict:
+                 part_info['product_description'] = part['description'].get('product_description')
+                 part_info['detailed_description'] = part['description'].get('detailed_description')
+             else:
+-                part_info[key] = part[key]
++                value = part[key]
++                # Fix protocol-relative URLs (starting with //) by adding https:
++                if key in ['datasheet_url', 'product_url', 'photo_url'] and isinstance(value, str) and value.startswith('//'):
++                    value = 'https:' + value
++                part_info[key] = value
+ 
+     # Parameters
+     part_info['parameters'] = {}
+-- 
+2.51.2
+

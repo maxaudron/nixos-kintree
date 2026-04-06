@@ -1,7 +1,7 @@
 From 7238117a36e04187efc99400cce9fad8824f5fc4 Mon Sep 17 00:00:00 2001
 From: Max Audron <audron@cocaine.farm>
 Date: Mon, 6 Apr 2026 00:02:33 +0200
-Subject: [PATCH 2/2] add support for serial barcode input
+Subject: [PATCH 2/6] add support for serial barcode input
 
 ---
  kintree/common/barcode.py                |   7 +

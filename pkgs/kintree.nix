@@ -37,6 +37,10 @@ buildPythonApplication rec {
   patches = [
     ./0001-add-barcode-support.patch
     ./0002-add-support-for-serial-barcode-input.patch
+    ./0003-fix-barcode-supplier-matching.patch
+    ./0004-workaround-for-broken-digikey-datasheet-links.patch
+    ./0005-api-debug-logging.patch
+    ./0006-one-page-layout-for-gui.patch
   ];
 
   postPatch = ''

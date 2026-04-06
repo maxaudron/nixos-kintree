@@ -1,0 +1,76 @@
+From 378af3852051946df53fc15754cf4175585ef02d Mon Sep 17 00:00:00 2001
+From: Max Audron <audron@cocaine.farm>
+Date: Mon, 6 Apr 2026 19:00:25 +0200
+Subject: [PATCH 3/6] fix barcode supplier matching
+
+---
+ kintree/common/barcode.py |  4 +++-
+ kintree/gui/views/main.py | 25 +++++++++++++++++++------
+ 2 files changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/kintree/common/barcode.py b/kintree/common/barcode.py
+index 2675f5f..e7afae0 100644
+--- a/kintree/common/barcode.py
++++ b/kintree/common/barcode.py
+@@ -147,7 +147,7 @@ def detect_supplier_from_barcode(barcode_data: str, parsed_fields: dict) -> Opti
+         parsed_fields: Already parsed fields dict
+         
+     Returns:
+-        Supplier name or None
++        Supplier key (matching suppliers.yaml keys) or None
+     """
+     # LCSC format is distinctive
+     if LCSC_PATTERN.match(barcode_data):
+@@ -164,6 +164,7 @@ def detect_supplier_from_barcode(barcode_data: str, parsed_fields: dict) -> Opti
+         spn = parsed_fields.get('supplier_part_number', '')
+         
+         # DigiKey SKUs typically have format like: 296-1000-1-ND, ABC123-ND
++        # Return the key from suppliers.yaml, not a display name
+         if spn.endswith('-ND') or spn.endswith('-1-ND') or spn.endswith('-2-ND') or spn.endswith('-3-ND'):
+             return 'Digi-Key'
+         
+@@ -232,3 +233,4 @@ def parse_barcode(barcode_data: str) -> BarcodeData:
+            f'qty={result.quantity}')
+     
+     return result
++
+diff --git a/kintree/gui/views/main.py b/kintree/gui/views/main.py
+index a929a06..8b60ebd 100644
+--- a/kintree/gui/views/main.py
++++ b/kintree/gui/views/main.py
+@@ -361,13 +361,26 @@ class PartSearchView(MainView):
+         
+         # Set supplier if detected
+         if parsed.supplier:
+-            # Find matching supplier in dropdown
++            # Map supplier key to configured name
++            # parsed.supplier contains the key from suppliers.yaml (e.g., 'Digi-Key')
++            # We need to find the corresponding name in CONFIG_SUPPLIERS
+             supplier_matched = False
+-            for option in self.fields['supplier'].options:
+-                if parsed.supplier.lower() in option.key.lower():
+-                    self.fields['supplier'].value = option.key
+-                    supplier_matched = True
+-                    break
++            supplier_name = None
++            
++            # Check if the detected supplier key is enabled in config
++            if parsed.supplier in settings.CONFIG_SUPPLIERS:
++                supplier_config = settings.CONFIG_SUPPLIERS[parsed.supplier]
++                if supplier_config.get('enable', False):
++                    # Get the configured name (or fall back to key)
++                    supplier_name = supplier_config.get('name', parsed.supplier).replace(' ', '')
++                    
++                    # Find this name in the dropdown options
++                    for option in self.fields['supplier'].options:
++                        if option.key == supplier_name:
++                            self.fields['supplier'].value = option.key
++                            supplier_matched = True
++                            break
++            
+             if not supplier_matched:
+                 self.show_dialog(
+                     d_type=DialogType.WARNING,
+-- 
+2.51.2
+

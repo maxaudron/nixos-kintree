@@ -1,0 +1,185 @@
+From 6174949eab697dc023e6ce00f1818fd20fa0a5c0 Mon Sep 17 00:00:00 2001
+From: Max Audron <audron@cocaine.farm>
+Date: Mon, 6 Apr 2026 22:47:53 +0200
+Subject: [PATCH 5/6] api debug logging
+
+---
+ kintree/database/inventree_interface.py | 13 +++++++++----
+ kintree/search/digikey_api.py           | 12 +++++++++++-
+ kintree/search/element14_api.py         | 16 ++++++++++++++--
+ kintree/search/lcsc_api.py              | 16 +++++++++++++---
+ kintree/search/mouser_api.py            | 12 +++++++++++-
+ 5 files changed, 58 insertions(+), 11 deletions(-)
+
+diff --git a/kintree/database/inventree_interface.py b/kintree/database/inventree_interface.py
+index a081719..95eb760 100644
+--- a/kintree/database/inventree_interface.py
++++ b/kintree/database/inventree_interface.py
+@@ -460,12 +460,17 @@ def translate_supplier_to_form(supplier: str, part_info: dict) -> dict:
+ 
+ def supplier_search(supplier: str, part_number: str, test_mode=False) -> dict:
+     ''' Wrapper for supplier search, allow use of cached data (limited daily API calls) '''
++    import os
++    
+     part_info = {}
+     # Check part number exist
+     if not part_number:
+         cprint('\n[MAIN]\tError: Missing Part Number', silent=settings.SILENT)
+         return part_info
+ 
++    # Check if debug mode is enabled
++    debug_api = os.environ.get('KINTREE_API_DEBUG', '').lower() in ['true', '1', 'yes']
++
+     store = ''
+     if supplier in ['Farnell', 'Newark', 'Element14']:
+         try:
+@@ -484,13 +489,13 @@ def supplier_search(supplier: str, part_number: str, test_mode=False) -> dict:
+     else:
+         cprint(f'\n[MAIN]\t{supplier} search for {part_number}', silent=settings.SILENT)
+         if supplier == 'Digi-Key':
+-            part_info = digikey_api.fetch_part_info(part_number)
++            part_info = digikey_api.fetch_part_info(part_number, debug=debug_api)
+         elif supplier == 'Mouser':
+-            part_info = mouser_api.fetch_part_info(part_number)
++            part_info = mouser_api.fetch_part_info(part_number, debug=debug_api)
+         elif supplier in ['Farnell', 'Newark', 'Element14']:
+-            part_info = element14_api.fetch_part_info(part_number, supplier)
++            part_info = element14_api.fetch_part_info(part_number, supplier, debug=debug_api)
+         elif supplier == 'LCSC':
+-            part_info = lcsc_api.fetch_part_info(part_number)
++            part_info = lcsc_api.fetch_part_info(part_number, debug=debug_api)
+         elif supplier == 'Jameco':
+             part_info = jameco_api.fetch_part_info(part_number)
+         elif supplier == 'TME':
+diff --git a/kintree/search/digikey_api.py b/kintree/search/digikey_api.py
+index 7b3e999..30b78be 100644
+--- a/kintree/search/digikey_api.py
++++ b/kintree/search/digikey_api.py
+@@ -90,7 +90,7 @@ def find_categories(part_details: str):
+     return category, subcategory
+ 
+ 
+-def fetch_part_info(part_number: str) -> dict:
++def fetch_part_info(part_number: str, debug=False) -> dict:
+     ''' Fetch part data from API '''
+     from wrapt_timeout_decorator import timeout
+ 
+@@ -122,6 +122,16 @@ def fetch_part_info(part_number: str) -> dict:
+     # Query part number
+     try:
+         part = digikey_search_timeout()
++        
++        # Debug: Print raw API response
++        if debug:
++            import json
++            from ..common.tools import cprint
++            cprint('\n' + '='*80)
++            cprint(f'RAW DIGI-KEY API RESPONSE for {part_number}:')
++            cprint('='*80)
++            cprint(json.dumps(part, indent=2, ensure_ascii=False))
++            cprint('='*80 + '\n')
+     except:
+         part = None
+ 
+diff --git a/kintree/search/element14_api.py b/kintree/search/element14_api.py
+index ddfa959..c5f1fc9 100644
+--- a/kintree/search/element14_api.py
++++ b/kintree/search/element14_api.py
+@@ -213,7 +213,7 @@ def build_image_url(image_data: dict, supplier: str, store_url=None) -> str:
+     return image_url
+ 
+ 
+-def fetch_part_info(part_number: str, supplier: str, store_url=None, silent=False) -> dict:
++def fetch_part_info(part_number: str, supplier: str, store_url=None, silent=False, debug=False) -> dict:
+     ''' Fetch part data from API '''
+ 
+     part_info = {}
+@@ -225,7 +225,19 @@ def fetch_part_info(part_number: str, supplier: str, store_url=None, silent=Fals
+ 
+     # Query part number
+     try:
+-        part = search_timeout()
++        raw_response = search_timeout()
++        
++        # Debug: Print raw API response
++        if debug:
++            import json
++            from ..common.tools import cprint
++            cprint('\n' + '='*80)
++            cprint(f'RAW {supplier.upper()} API RESPONSE for {part_number}:')
++            cprint('='*80)
++            cprint(json.dumps(raw_response, indent=2, ensure_ascii=False))
++            cprint('='*80 + '\n')
++        
++        part = raw_response
+     except:
+         part = None
+ 
+diff --git a/kintree/search/lcsc_api.py b/kintree/search/lcsc_api.py
+index 53a984d..005df55 100644
+--- a/kintree/search/lcsc_api.py
++++ b/kintree/search/lcsc_api.py
+@@ -45,7 +45,7 @@ def find_categories(part_details: str):
+         return None, None
+ 
+ 
+-def fetch_part_info(part_number: str) -> dict:
++def fetch_part_info(part_number: str, debug=False) -> dict:
+     ''' Fetch part data from API '''
+ 
+     # Load LCSC settings
+@@ -61,9 +61,19 @@ def fetch_part_info(part_number: str) -> dict:
+ 
+     # Query part number
+     try:
+-        part = search_timeout()
++        raw_response = search_timeout()
+         # Extract result
+-        part = part.get('result', None)
++        part = raw_response.get('result', None)
++        
++        # Debug: Print raw API response
++        if debug:
++            import json
++            from ..common.tools import cprint
++            cprint('\n' + '='*80)
++            cprint(f'RAW LCSC API RESPONSE for {part_number}:')
++            cprint('='*80)
++            cprint(json.dumps(raw_response, indent=2, ensure_ascii=False))
++            cprint('='*80 + '\n')
+     except:
+         part = {}
+ 
+diff --git a/kintree/search/mouser_api.py b/kintree/search/mouser_api.py
+index bdccdaf..287c502 100644
+--- a/kintree/search/mouser_api.py
++++ b/kintree/search/mouser_api.py
+@@ -63,7 +63,7 @@ def find_categories(part_details: str):
+         return None, None
+ 
+ 
+-def fetch_part_info(part_number: str) -> dict:
++def fetch_part_info(part_number: str, debug=False) -> dict:
+     ''' Fetch part data from API '''
+ 
+     from wrapt_timeout_decorator import timeout
+@@ -88,6 +88,16 @@ def fetch_part_info(part_number: str) -> dict:
+     # Query part number
+     try:
+         part: dict = search_timeout()
++        
++        # Debug: Print raw API response
++        if debug:
++            import json
++            from ..common.tools import cprint
++            cprint('\n' + '='*80)
++            cprint(f'RAW MOUSER API RESPONSE for {part_number}:')
++            cprint('='*80)
++            cprint(json.dumps(part, indent=2, ensure_ascii=False))
++            cprint('='*80 + '\n')
+     except:
+         part = None
+ 
+-- 
+2.51.2
+
