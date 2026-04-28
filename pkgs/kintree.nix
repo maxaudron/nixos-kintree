@@ -41,6 +41,7 @@ buildPythonApplication rec {
     ./0004-workaround-for-broken-digikey-datasheet-links.patch
     ./0005-api-debug-logging.patch
     ./0006-one-page-layout-for-gui.patch
+    ./0007-add-next-IPN-button-and-cli-arg.patch
   ];
 
   postPatch = ''

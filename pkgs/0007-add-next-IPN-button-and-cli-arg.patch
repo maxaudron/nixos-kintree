@@ -1,0 +1,207 @@
+From 5f7ad0adbddb2035e81b729263f1ae0f850fa498 Mon Sep 17 00:00:00 2001
+From: Max Audron <me@audron.dev>
+Date: Tue, 28 Apr 2026 14:40:24 +0200
+Subject: [PATCH 7/7] add next IPN button and cli arg
+
+---
+ kintree/database/inventree_api.py       | 10 +++++
+ kintree/database/inventree_interface.py | 10 +++++
+ kintree/gui/views/main.py               | 51 +++++++++++++++++++++++++
+ kintree/kintree_gui.py                  | 32 +++++++++++++++-
+ kintree_gui.py                          |  6 +--
+ 5 files changed, 103 insertions(+), 6 deletions(-)
+
+diff --git a/kintree/database/inventree_api.py b/kintree/database/inventree_api.py
+index b014139..cc0b8a3 100644
+--- a/kintree/database/inventree_api.py
++++ b/kintree/database/inventree_api.py
+@@ -274,6 +274,16 @@ def set_part_number(part_id: int, ipn: str) -> bool:
+         return False
+ 
+ 
++def get_next_part_number() -> int:
++    ''' Get the next available part number (highest pk + 1) '''
++    global inventree_api
++
++    parts = Part.list(inventree_api, ordering='-pk', limit=1)
++    if parts:
++        return parts[0].pk + 1
++    return 1
++
++
+ def get_part_from_ipn(part_ipn='') -> int:
+     ''' Get Part ID from Part IPN '''
+     global inventree_api
+diff --git a/kintree/database/inventree_interface.py b/kintree/database/inventree_interface.py
+index 95eb760..780cacd 100644
+--- a/kintree/database/inventree_interface.py
++++ b/kintree/database/inventree_interface.py
+@@ -10,6 +10,16 @@ from ..search import search_api, automationdirect_api, digikey_api, mouser_api,
+ category_separator = '/'
+ 
+ 
++def generate_next_ipn(category='', category_code='') -> str:
++    ''' Generate the next available IPN based on highest existing part pk '''
++    next_pk = inventree_api.get_next_part_number()
++    return part_tools.generate_part_number(
++        category=category,
++        part_pk=next_pk,
++        category_code=category_code,
++    )
++
++
+ def connect_to_server(timeout=5) -> bool:
+     ''' Connect to InvenTree server using user settings '''
+     connect = False
+diff --git a/kintree/gui/views/main.py b/kintree/gui/views/main.py
+index 15f0cbc..81ebb92 100644
+--- a/kintree/gui/views/main.py
++++ b/kintree/gui/views/main.py
+@@ -260,6 +260,17 @@ class PartSearchView(MainView):
+             width=48,
+             tooltip="Submit",
+         ),
++        'next_ipn': ft.ElevatedButton(
++            content=ft.Row(
++                [
++                    ft.Icon('numbers', size=18),
++                    ft.Text('Next IPN', size=14),
++                ],
++                spacing=4,
++            ),
++            height=40,
++            tooltip="Generate next available IPN",
++        ),
+         'parameter_view': ft.Switch(
+             label='View Parameters',
+             disabled=True
+@@ -400,6 +411,43 @@ class PartSearchView(MainView):
+         except AssertionError:
+             pass
+ 
++    def generate_next_ipn(self, e):
++        '''Generate and display the next available IPN.'''
++        if not settings.ENABLE_INVENTREE:
++            self.show_dialog(DialogType.ERROR, 'InvenTree is not enabled')
++            return
++
++        self._page.splash.visible = True
++        self._page.update()
++
++        try:
++            # Get category info from the InvenTree view if available
++            category = ''
++            category_code = ''
++            current_view = self._page.views[-1] if self._page.views else None
++            if current_view and hasattr(current_view, 'inventree'):
++                cat_value = current_view.inventree.fields['Category'].value
++                if cat_value:
++                    category_tree = inventree_interface.split_category_tree(cat_value)
++                    category = category_tree[0] if category_tree else ''
++                ipn_code = current_view.inventree.fields['IPN: Category Code'].value
++                if ipn_code:
++                    category_code = ipn_code
++
++            ipn = inventree_interface.generate_next_ipn(
++                category=category,
++                category_code=category_code,
++            )
++
++            self._page.splash.visible = False
++            if ipn:
++                self.show_dialog(DialogType.VALID, f'Next IPN: {ipn}')
++            else:
++                self.show_dialog(DialogType.ERROR, 'Failed to generate IPN')
++        except Exception as exc:
++            self._page.splash.visible = False
++            self.show_dialog(DialogType.ERROR, f'Error generating IPN: {exc}')
++
+     def enable_search_fields(self):
+         for form_field in self.fields['search_form'].values():
+             form_field.disabled = False
+@@ -540,6 +588,7 @@ class PartSearchView(MainView):
+                     self.fields['part_number'],
+                     self.fields['supplier'],
+                     self.fields['search_button'],
++                    self.fields['next_ipn'],
+                     self.fields['parameter_view'],
+                 ],
+             ),
+@@ -564,6 +613,7 @@ class PartSearchView(MainView):
+         self.update_suppliers()
+         # Enable search method
+         self.fields['search_button'].on_click = self.run_search
++        self.fields['next_ipn'].on_click = self.generate_next_ipn
+         self.fields['parameter_view'].on_change = self.switch_view
+         self.fields['part_number'].on_submit = self.perform_pn_search
+         self.fields['barcode'].on_submit = self.process_barcode
+@@ -584,6 +634,7 @@ class PartSearchView(MainView):
+                                     self.fields['part_number'],
+                                     self.fields['supplier'],
+                                     self.fields['search_button'],
++                                    self.fields['next_ipn'],
+                                     self.fields['parameter_view'],
+                                 ],
+                             ),
+diff --git a/kintree/kintree_gui.py b/kintree/kintree_gui.py
+index a125217..ee7da3d 100644
+--- a/kintree/kintree_gui.py
++++ b/kintree/kintree_gui.py
+@@ -1,9 +1,39 @@
++import argparse
++import sys
++
+ import flet as ft
+ 
+ from .gui.gui import kintree_gui
+ 
+ 
+-def main(view='flet_app'):
++def main():
++    parser = argparse.ArgumentParser(description='Ki-nTree - Fast part creation in KiCad and InvenTree')
++    parser.add_argument('--next-ipn', action='store_true',
++                        help='Generate and print the next available Internal Part Number, then exit')
++    parser.add_argument('--category', type=str, default='',
++                        help='Category name for IPN category code (e.g. "Capacitors")')
++    parser.add_argument('--browser', action='store_true',
++                        help='Launch GUI in browser mode')
++
++    args = parser.parse_args()
++
++    if args.next_ipn:
++        from .database import inventree_interface
++        from .config import settings
++
++        if not inventree_interface.connect_to_server():
++            print('Error: Failed to connect to InvenTree server', file=sys.stderr)
++            sys.exit(1)
++
++        ipn = inventree_interface.generate_next_ipn(category=args.category)
++        if ipn:
++            print(ipn)
++        else:
++            print('Error: Failed to generate IPN', file=sys.stderr)
++            sys.exit(1)
++        return
++
++    view = 'browser' if args.browser else 'flet_app'
+     if view == 'browser':
+         ft.app(target=kintree_gui, view=ft.AppView.WEB_BROWSER)
+         return
+diff --git a/kintree_gui.py b/kintree_gui.py
+index e672342..cc55622 100644
+--- a/kintree_gui.py
++++ b/kintree_gui.py
+@@ -1,8 +1,4 @@
+-import sys
+ from kintree.kintree_gui import main
+ 
+ if __name__ == '__main__':
+-    if len(sys.argv) > 1:
+-        main(view='browser')
+-        sys.exit()
+-    main(view='flet_app')
++    main()
+-- 
+2.51.2
+
