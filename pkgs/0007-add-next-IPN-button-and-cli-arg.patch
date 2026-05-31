@@ -1,4 +1,4 @@
-From 5f7ad0adbddb2035e81b729263f1ae0f850fa498 Mon Sep 17 00:00:00 2001
+From af978e00b5714508601c0e529c17f0ebba25dff2 Mon Sep 17 00:00:00 2001
 From: Max Audron <me@audron.dev>
 Date: Tue, 28 Apr 2026 14:40:24 +0200
 Subject: [PATCH 7/7] add next IPN button and cli arg
@@ -6,13 +6,13 @@ Subject: [PATCH 7/7] add next IPN button and cli arg
 ---
  kintree/database/inventree_api.py       | 10 +++++
  kintree/database/inventree_interface.py | 10 +++++
- kintree/gui/views/main.py               | 51 +++++++++++++++++++++++++
- kintree/kintree_gui.py                  | 32 +++++++++++++++-
+ kintree/gui/views/main.py               | 57 +++++++++++++++++++++++++
+ kintree/kintree_gui.py                  | 32 +++++++++++++-
  kintree_gui.py                          |  6 +--
- 5 files changed, 103 insertions(+), 6 deletions(-)
+ 5 files changed, 109 insertions(+), 6 deletions(-)
 
 diff --git a/kintree/database/inventree_api.py b/kintree/database/inventree_api.py
-index b014139..cc0b8a3 100644
+index b014139..542e741 100644
 --- a/kintree/database/inventree_api.py
 +++ b/kintree/database/inventree_api.py
 @@ -274,6 +274,16 @@ def set_part_number(part_id: int, ipn: str) -> bool:
@@ -23,9 +23,9 @@ index b014139..cc0b8a3 100644
 +    ''' Get the next available part number (highest pk + 1) '''
 +    global inventree_api
 +
-+    parts = Part.list(inventree_api, ordering='-pk', limit=1)
-+    if parts:
-+        return parts[0].pk + 1
++    response = inventree_api.get('part/', params={'ordering': '-pk', 'limit': 1})
++    if response and response.get('results'):
++        return response['results'][0]['pk'] + 1
 +    return 1
 +
 +
@@ -54,7 +54,7 @@ index 95eb760..780cacd 100644
      ''' Connect to InvenTree server using user settings '''
      connect = False
 diff --git a/kintree/gui/views/main.py b/kintree/gui/views/main.py
-index 15f0cbc..81ebb92 100644
+index 15f0cbc..dd36bdc 100644
 --- a/kintree/gui/views/main.py
 +++ b/kintree/gui/views/main.py
 @@ -260,6 +260,17 @@ class PartSearchView(MainView):
@@ -75,7 +75,7 @@ index 15f0cbc..81ebb92 100644
          'parameter_view': ft.Switch(
              label='View Parameters',
              disabled=True
-@@ -400,6 +411,43 @@ class PartSearchView(MainView):
+@@ -400,6 +411,49 @@ class PartSearchView(MainView):
          except AssertionError:
              pass
  
@@ -89,6 +89,12 @@ index 15f0cbc..81ebb92 100644
 +        self._page.update()
 +
 +        try:
++            # Connect to InvenTree server
++            if not inventree_interface.connect_to_server():
++                self._page.splash.visible = False
++                self.show_dialog(DialogType.ERROR, 'Failed to connect to InvenTree server')
++                return
++
 +            # Get category info from the InvenTree view if available
 +            category = ''
 +            category_code = ''
@@ -119,7 +125,7 @@ index 15f0cbc..81ebb92 100644
      def enable_search_fields(self):
          for form_field in self.fields['search_form'].values():
              form_field.disabled = False
-@@ -540,6 +588,7 @@ class PartSearchView(MainView):
+@@ -540,6 +594,7 @@ class PartSearchView(MainView):
                      self.fields['part_number'],
                      self.fields['supplier'],
                      self.fields['search_button'],
@@ -127,7 +133,7 @@ index 15f0cbc..81ebb92 100644
                      self.fields['parameter_view'],
                  ],
              ),
-@@ -564,6 +613,7 @@ class PartSearchView(MainView):
+@@ -564,6 +619,7 @@ class PartSearchView(MainView):
          self.update_suppliers()
          # Enable search method
          self.fields['search_button'].on_click = self.run_search
@@ -135,7 +141,7 @@ index 15f0cbc..81ebb92 100644
          self.fields['parameter_view'].on_change = self.switch_view
          self.fields['part_number'].on_submit = self.perform_pn_search
          self.fields['barcode'].on_submit = self.process_barcode
-@@ -584,6 +634,7 @@ class PartSearchView(MainView):
+@@ -584,6 +640,7 @@ class PartSearchView(MainView):
                                      self.fields['part_number'],
                                      self.fields['supplier'],
                                      self.fields['search_button'],

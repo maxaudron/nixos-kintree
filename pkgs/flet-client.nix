@@ -1,4 +1,23 @@
-{ lib, stdenv, fetchzip, autoPatchelfHook, gtk3, glib, gdk-pixbuf, cairo, pango, harfbuzz, atk, gst_all_1, libepoxy, xorg, mpv }:
+{
+  lib,
+  stdenv,
+  fetchzip,
+  autoPatchelfHook,
+  gtk3,
+  glib,
+  gdk-pixbuf,
+  cairo,
+  pango,
+  harfbuzz,
+  atk,
+  gst_all_1,
+  libepoxy,
+  libX11,
+  libXcursor,
+  libXi,
+  libXrandr,
+  mpv,
+}:
 
 stdenv.mkDerivation rec {
   pname = "flet-client";
@@ -25,10 +44,10 @@ stdenv.mkDerivation rec {
     gst_all_1.gstreamer
     gst_all_1.gst-plugins-base
     libepoxy
-    xorg.libX11
-    xorg.libXcursor
-    xorg.libXi
-    xorg.libXrandr
+    libX11
+    libXcursor
+    libXi
+    libXrandr
     mpv
   ];
 
@@ -47,10 +66,10 @@ stdenv.mkDerivation rec {
     runHook preInstall
     mkdir -p $out/bin $out/lib
     cp -r flet $out/app
-    
+
     # Create libmpv.so.1 symlink pointing to libmpv.so.2 (ABI mostly compatible)
     ln -s ${mpv}/lib/libmpv.so.2 $out/app/lib/libmpv.so.1
-    
+
     ln -s $out/app/flet $out/bin/flet
     runHook postInstall
   '';
